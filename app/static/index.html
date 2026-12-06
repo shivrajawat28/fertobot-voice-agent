@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="hi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FertoBot | AI Agronomist (कृषि मित्र)</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2310b981'%3E%3Cpath d='M12 21c0-6.5 4.5-10.5 9-11-1 6.5-4.5 10-9 11zM12 21c0-5-3.5-8.5-8-9 .5 5.5 3.5 8.5 8 9z'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="bg-[#0a1110] text-slate-100 min-h-screen flex flex-col antialiased selection:bg-emerald-500/30">
+  <!-- Top Status Bar (Hardware & Quota ONLY — No AI Model Names) -->
+  <div class="border-b border-emerald-950/70 bg-[#080e0d] px-4 py-2 text-xs">
+    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-3">
+        <span
+          id="telemetry-badge"
+          class="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-medium text-emerald-300"
+        >
+          <span class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="telemetry-status-text">Soil Telemetry: Connecting...</span>
+        </span>
+        <span
+          id="pump-relay-badge"
+          class="inline-flex items-center gap-2 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 font-medium text-teal-300"
+        >
+          <span class="h-2 w-2 rounded-full bg-teal-400"></span>
+          <span id="pump-relay-text">Pump Relay: Ready / Armed</span>
+        </span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span
+          id="quota-pill"
+          class="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-[#111c1a] px-3 py-1 font-medium text-emerald-300"
+        >
+          <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          <span id="quota-text">Quota: -- / 1000 chars left</span>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Emergency Load Sensor Tank-Empty Alert Banner -->
+  <div
+    id="tank-emergency-banner"
+    class="hidden border-b border-rose-500/60 bg-rose-600/20 px-4 py-2.5 text-xs sm:text-sm text-rose-100"
+  >
+    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2 font-semibold">
+        <span class="h-2.5 w-2.5 rounded-full bg-rose-500 animate-ping"></span>
+        <span id="tank-emergency-text">चेतावनी: कीटनाशक टैंक खाली हो गया है, पंप बंद कर दिया गया है।</span>
+      </div>
+      <button
+        id="reset-tank-btn"
+        type="button"
+        class="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition"
+      >
+        टैंक रिफिल करें (18.5 kg)
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Container -->
+  <div class="max-w-6xl w-full mx-auto flex-1 flex flex-col px-4 py-4 gap-4">
+    <!-- Header & Controls Row -->
+    <header class="rounded-2xl border border-emerald-900/50 bg-[#111c1a] p-4 shadow-lg shadow-black/30">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <!-- Brand -->
+        <div class="flex items-center gap-3.5">
+          <div class="h-11 w-11 rounded-xl bg-emerald-500 flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
+            <svg class="w-6 h-6 text-[#061410]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 21c0-6.5 4.5-10.5 9-11-1 6.5-4.5 10-9 11z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 21c0-5-3.5-8.5-8-9 .5 5.5 3.5 8.5 8 9z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 21V11" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">
+                FertoBot <span class="text-emerald-400/70 font-normal">|</span> AI Agronomist
+                <span class="text-emerald-400 font-semibold">(कृषि मित्र)</span>
+              </h1>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-400">
+              Autonomous Field &amp; Voice Assistant
+            </p>
+          </div>
+        </div>
+
+        <!-- Controls: Farm, Zone, Language, Audio, Clear -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <!-- Farm Selector -->
+          <div class="flex items-center gap-1.5 rounded-xl border border-emerald-900/60 bg-[#0a1110] px-3 py-1.5">
+            <span class="text-[11px] uppercase tracking-wider text-emerald-400/80 font-semibold">Farm</span>
+            <select
+              id="farm-select"
+              aria-label="Select Farm"
+              class="bg-transparent text-sm text-slate-100 focus:outline-none cursor-pointer"
+            ></select>
+          </div>
+
+          <!-- Zone Selector -->
+          <div class="flex items-center gap-1.5 rounded-xl border border-emerald-900/60 bg-[#0a1110] px-3 py-1.5">
+            <span class="text-[11px] uppercase tracking-wider text-emerald-400/80 font-semibold">Zone</span>
+            <select
+              id="zone-select"
+              aria-label="Select Zone"
+              class="bg-transparent text-sm text-slate-100 focus:outline-none cursor-pointer"
+            ></select>
+          </div>
+
+          <!-- Language Selector -->
+          <div class="flex items-center gap-1.5 rounded-xl border border-emerald-900/60 bg-[#0a1110] px-3 py-1.5">
+            <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
+            </svg>
+            <select
+              id="language-select"
+              aria-label="Select Language"
+              class="bg-transparent text-sm text-slate-100 focus:outline-none cursor-pointer"
+            >
+              <option value="auto" class="bg-[#111c1a]" selected>Auto (स्वतः)</option>
+              <option value="hi-IN" class="bg-[#111c1a]">हिन्दी (Hindi)</option>
+              <option value="hinglish" class="bg-[#111c1a]">Hinglish</option>
+              <option value="en-IN" class="bg-[#111c1a]">English</option>
+              <option value="mr-IN" class="bg-[#111c1a]">मराठी (Marathi)</option>
+              <option value="pa-IN" class="bg-[#111c1a]">ਪੰਜਾਬੀ (Punjabi)</option>
+            </select>
+          </div>
+
+          <!-- Speaker Auto-Play Toggle -->
+          <button
+            id="audio-toggle-btn"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs sm:text-sm font-medium text-emerald-300 hover:bg-emerald-500/25 transition"
+            title="Toggle automatic voice playback"
+          >
+            <svg id="audio-icon-on" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            </svg>
+            <span id="audio-toggle-label">आवाज़ चालू</span>
+          </button>
+
+          <!-- Clear Chat -->
+          <button
+            id="clear-chat-btn"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#0a1110] px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-300 hover:border-emerald-500/40 hover:text-white transition"
+          >
+            <svg class="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+            </svg>
+            साफ़ करें
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 4 Live Telemetry Cards (100% Real DB Data) -->
+    <section aria-label="Live Zone Telemetry" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <!-- Card 1: Soil Moisture -->
+      <div class="telemetry-card rounded-2xl border border-emerald-900/50 bg-[#111c1a] p-4 flex items-center gap-3.5">
+        <div class="h-11 w-11 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0 text-sky-400">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3.25C12 3.25 6 10.2 6 14.5a6 6 0 1012 0c0-4.3-6-11.25-6-11.25z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <p class="text-xs text-slate-400 font-medium">मिट्टी की नमी (Moisture)</p>
+          <div class="flex items-baseline gap-2 mt-0.5 flex-wrap">
+            <span id="card-moisture-val" class="text-xl font-bold text-white">--%</span>
+            <span id="card-moisture-status" class="text-xs font-medium text-slate-400">लोड हो रहा है...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Temperature -->
+      <div class="telemetry-card rounded-2xl border border-emerald-900/50 bg-[#111c1a] p-4 flex items-center gap-3.5">
+        <div class="h-11 w-11 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0 text-amber-400">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14 14.76V5a2 2 0 10-4 0v9.76a4 4 0 104 0z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <p class="text-xs text-slate-400 font-medium">तापमान (Temperature)</p>
+          <div class="flex items-baseline gap-2 mt-0.5 flex-wrap">
+            <span id="card-temp-val" class="text-xl font-bold text-white">--°C</span>
+            <span id="card-temp-status" class="text-xs font-medium text-emerald-400">--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Soil pH & NPK -->
+      <div class="telemetry-card rounded-2xl border border-emerald-900/50 bg-[#111c1a] p-4 flex items-center gap-3.5">
+        <div class="h-11 w-11 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center shrink-0 text-violet-400">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <p class="text-xs text-slate-400 font-medium">मिट्टी का pH &amp; NPK <span id="card-soil-type" class="text-emerald-400/90"></span></p>
+          <div class="mt-0.5">
+            <span id="card-ph-val" class="text-lg font-bold text-white">pH --</span>
+            <span id="card-npk-val" class="block sm:inline sm:ml-1.5 text-xs font-medium text-slate-300">N: -- P: -- K: --</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 4: Security & Pump Status -->
+      <div class="telemetry-card rounded-2xl border border-emerald-900/50 bg-[#111c1a] p-4 flex items-center gap-3.5">
+        <div id="card-security-icon-box" class="h-11 w-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-400">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <p class="text-xs text-slate-400 font-medium">सुरक्षा, टैंक लोड एवं पंप</p>
+          <div class="flex items-center gap-1.5 mt-1 flex-wrap">
+            <span id="card-alert-badge" class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              --
+            </span>
+            <span id="card-pump-badge" class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+              Pump: --
+            </span>
+            <span id="card-tank-badge" class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+              टैंक: -- kg
+            </span>
+          </div>
+          <button
+            id="simulate-empty-tank-btn"
+            type="button"
+            class="mt-1.5 inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/25 transition"
+          >
+            Simulate Empty Tank (Load Sensor)
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Suggestion Chips -->
+    <section aria-label="Quick Suggestions" class="space-y-2">
+      <div class="flex items-center gap-2 text-xs text-slate-400">
+        <svg class="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <span>जल्दी पूछें (Quick Suggestions):</span>
+      </div>
+      <div id="suggestion-chips" class="flex flex-wrap gap-2">
+        <button type="button" class="suggestion-chip" data-query="मेरे खेत का हाल क्या है?">मेरे खेत का हाल क्या है?</button>
+        <button type="button" class="suggestion-chip" data-query="क्या आज पानी डालना चाहिए?">क्या आज पानी डालना चाहिए?</button>
+        <button type="button" class="suggestion-chip" data-query="मिट्टी के हिसाब से कौन सी खाद डालें?">मिट्टी के हिसाब से कौन सी खाद डालें?</button>
+        <button type="button" class="suggestion-chip" data-query="Zone A का सिंचाई पंप चालू कर दो">Zone A का सिंचाई पंप चालू कर दो</button>
+        <button type="button" class="suggestion-chip" data-query="खेत में कोई जानवर तो नहीं आया?">खेत में कोई जानवर तो नहीं आया?</button>
+      </div>
+    </section>
+
+    <!-- Conversation Transcript Container -->
+    <section class="flex-1 flex flex-col rounded-2xl border border-emerald-900/50 bg-[#111c1a] overflow-hidden min-h-[220px] max-h-[46vh]">
+      <div class="border-b border-emerald-950/70 px-4 py-2.5 flex items-center justify-between bg-[#0e1715]">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            Conversation Transcript
+          </span>
+          <span id="turn-counter" class="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+            0 turns
+          </span>
+        </div>
+        <span id="active-farm-location" class="text-xs text-slate-400"></span>
+      </div>
+
+      <div id="chat-messages" class="flex-1 overflow-y-auto p-4 space-y-4">
+        <!-- Empty State -->
+        <div id="empty-state" class="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4">
+          <div class="h-12 w-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 mb-3">
+            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+            </svg>
+          </div>
+          <p class="text-sm font-medium text-slate-300">अभी कोई बातचीत दर्ज नहीं हुई है।</p>
+          <p class="text-xs text-slate-500 mt-1 max-w-md">
+            बोलने के लिए नीचे माइक दबाएँ, ऊपर दिए सुझाव चुनें, या अपनी फसल और सिंचाई के बारे में लिखें।
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Voice + Text Input Bar -->
+    <footer class="rounded-2xl border border-emerald-900/60 bg-[#111c1a] p-2.5 shadow-lg shadow-black/30">
+      <!-- Pre-Send Live Voice Transcript Preview Box (Right Above Input Bar) -->
+      <div
+        id="voice-preview-box"
+        class="hidden mb-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-100 space-y-1"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="h-2.5 w-2.5 rounded-full bg-rose-500 animate-ping"></span>
+            <div class="voice-wave" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <span class="font-semibold text-rose-300">सुन रहा हूँ... बोलिए (Live Voice Preview)</span>
+          </div>
+          <span class="text-[11px] text-rose-300/80">भेजने के लिए माइक फिर दबाएँ</span>
+        </div>
+        <p id="live-transcript-text" class="text-sm font-medium text-white leading-relaxed">
+          बोलिए, आपकी आवाज़ यहाँ लाइव दिखेगी...
+        </p>
+      </div>
+
+      <form id="chat-form" class="flex items-center gap-2.5">
+        <button
+          id="mic-btn"
+          type="button"
+          title="बोलने के लिए माइक दबाएँ"
+          aria-label="Record Voice"
+          class="h-11 w-11 rounded-xl border border-emerald-500/35 bg-[#0a1110] text-emerald-400 hover:bg-emerald-500/15 flex items-center justify-center shrink-0 transition"
+        >
+          <svg id="mic-icon" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+          </svg>
+        </button>
+
+        <input
+          id="chat-input"
+          type="text"
+          autocomplete="off"
+          maxlength="500"
+          placeholder="अपनी फसल या खेत के बारे में कुछ भी पूछें... (या माइक दबाकर बोलें)"
+          class="flex-1 bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none px-2 py-2"
+        />
+
+        <button
+          id="send-btn"
+          type="submit"
+          class="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] px-4 py-2.5 text-sm font-semibold text-[#061410] transition shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <span>भेजें</span>
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+          </svg>
+        </button>
+      </form>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

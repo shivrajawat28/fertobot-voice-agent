@@ -1,0 +1,17 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Environment & Local Databases
+.env
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs & OS & Local Docs
+*.log
+.DS_Store
+ARCHITECTURE_AND_LEARNING_REPORT.md

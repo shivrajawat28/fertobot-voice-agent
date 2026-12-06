@@ -1,0 +1,222 @@
+{
+  "version": "1.0.0",
+  "units": {
+    "n_p_k": "kg/ha (soil available)",
+    "dosage": "kg/acre"
+  },
+  "soil_profiles": {
+    "alluvial": {
+      "label": "Alluvial Soil (Jaloadh Mitti)",
+      "ideal_ph_range": [6.5, 7.8],
+      "water_retention": "medium-high",
+      "recommended_crops": [
+        {
+          "crop": "Wheat (Gehu)",
+          "season": "Rabi",
+          "min_n": 200,
+          "min_p": 20,
+          "min_k": 150,
+          "base_npk_dosage_kg_acre": {"N": 50, "P": 25, "K": 15}
+        },
+        {
+          "crop": "Rice / Paddy (Dhan)",
+          "season": "Kharif",
+          "min_n": 220,
+          "min_p": 20,
+          "min_k": 160,
+          "base_npk_dosage_kg_acre": {"N": 50, "P": 25, "K": 20}
+        },
+        {
+          "crop": "Sugarcane (Ganna)",
+          "season": "Annual",
+          "min_n": 240,
+          "min_p": 25,
+          "min_k": 180,
+          "base_npk_dosage_kg_acre": {"N": 100, "P": 35, "K": 35}
+        },
+        {
+          "crop": "Mustard (Sarson)",
+          "season": "Rabi",
+          "min_n": 160,
+          "min_p": 18,
+          "min_k": 120,
+          "base_npk_dosage_kg_acre": {"N": 35, "P": 18, "K": 12}
+        }
+      ]
+    },
+    "black": {
+      "label": "Black Cotton Soil (Kali / Regur Mitti)",
+      "ideal_ph_range": [7.0, 8.2],
+      "water_retention": "high",
+      "recommended_crops": [
+        {
+          "crop": "Cotton (Kapas)",
+          "season": "Kharif",
+          "min_n": 180,
+          "min_p": 20,
+          "min_k": 200,
+          "base_npk_dosage_kg_acre": {"N": 45, "P": 22, "K": 20}
+        },
+        {
+          "crop": "Soybean",
+          "season": "Kharif",
+          "min_n": 150,
+          "min_p": 25,
+          "min_k": 150,
+          "base_npk_dosage_kg_acre": {"N": 15, "P": 30, "K": 15}
+        },
+        {
+          "crop": "Chickpea (Chana)",
+          "season": "Rabi",
+          "min_n": 140,
+          "min_p": 22,
+          "min_k": 140,
+          "base_npk_dosage_kg_acre": {"N": 12, "P": 25, "K": 10}
+        },
+        {
+          "crop": "Sorghum (Jowar)",
+          "season": "Kharif/Rabi",
+          "min_n": 170,
+          "min_p": 18,
+          "min_k": 150,
+          "base_npk_dosage_kg_acre": {"N": 35, "P": 18, "K": 15}
+        }
+      ]
+    },
+    "red": {
+      "label": "Red Soil (Lal Mitti)",
+      "ideal_ph_range": [5.8, 7.0],
+      "water_retention": "low-medium",
+      "recommended_crops": [
+        {
+          "crop": "Groundnut (Moongfali)",
+          "season": "Kharif",
+          "min_n": 140,
+          "min_p": 20,
+          "min_k": 140,
+          "base_npk_dosage_kg_acre": {"N": 12, "P": 24, "K": 18}
+        },
+        {
+          "crop": "Finger Millet (Ragi)",
+          "season": "Kharif",
+          "min_n": 140,
+          "min_p": 15,
+          "min_k": 120,
+          "base_npk_dosage_kg_acre": {"N": 25, "P": 16, "K": 12}
+        },
+        {
+          "crop": "Pigeon Pea (Tur / Arhar)",
+          "season": "Kharif",
+          "min_n": 130,
+          "min_p": 20,
+          "min_k": 130,
+          "base_npk_dosage_kg_acre": {"N": 12, "P": 25, "K": 12}
+        }
+      ]
+    },
+    "loamy": {
+      "label": "Loamy Soil (Domat Mitti)",
+      "ideal_ph_range": [6.2, 7.5],
+      "water_retention": "balanced",
+      "recommended_crops": [
+        {
+          "crop": "Maize (Makka)",
+          "season": "Kharif",
+          "min_n": 200,
+          "min_p": 22,
+          "min_k": 150,
+          "base_npk_dosage_kg_acre": {"N": 50, "P": 25, "K": 16}
+        },
+        {
+          "crop": "Potato (Aloo)",
+          "season": "Rabi",
+          "min_n": 210,
+          "min_p": 28,
+          "min_k": 220,
+          "base_npk_dosage_kg_acre": {"N": 60, "P": 35, "K": 40}
+        },
+        {
+          "crop": "Tomato (Tamatar)",
+          "season": "Year-round",
+          "min_n": 190,
+          "min_p": 25,
+          "min_k": 180,
+          "base_npk_dosage_kg_acre": {"N": 45, "P": 30, "K": 25}
+        },
+        {
+          "crop": "Wheat (Gehu)",
+          "season": "Rabi",
+          "min_n": 200,
+          "min_p": 20,
+          "min_k": 150,
+          "base_npk_dosage_kg_acre": {"N": 48, "P": 24, "K": 15}
+        }
+      ]
+    },
+    "sandy": {
+      "label": "Sandy / Arid Soil (Balui Mitti)",
+      "ideal_ph_range": [6.5, 8.0],
+      "water_retention": "low",
+      "recommended_crops": [
+        {
+          "crop": "Pearl Millet (Bajra)",
+          "season": "Kharif",
+          "min_n": 120,
+          "min_p": 14,
+          "min_k": 110,
+          "base_npk_dosage_kg_acre": {"N": 28, "P": 14, "K": 10}
+        },
+        {
+          "crop": "Moth Bean / Moong",
+          "season": "Kharif",
+          "min_n": 110,
+          "min_p": 15,
+          "min_k": 100,
+          "base_npk_dosage_kg_acre": {"N": 10, "P": 18, "K": 10}
+        },
+        {
+          "crop": "Mustard (Sarson)",
+          "season": "Rabi",
+          "min_n": 150,
+          "min_p": 16,
+          "min_k": 110,
+          "base_npk_dosage_kg_acre": {"N": 32, "P": 16, "K": 10}
+        }
+      ]
+    },
+    "clay": {
+      "label": "Clay Soil (Chikni Mitti)",
+      "ideal_ph_range": [6.5, 7.8],
+      "water_retention": "very_high",
+      "recommended_crops": [
+        {
+          "crop": "Rice / Paddy (Dhan)",
+          "season": "Kharif",
+          "min_n": 210,
+          "min_p": 20,
+          "min_k": 160,
+          "base_npk_dosage_kg_acre": {"N": 48, "P": 24, "K": 18}
+        },
+        {
+          "crop": "Wheat (Gehu)",
+          "season": "Rabi",
+          "min_n": 195,
+          "min_p": 20,
+          "min_k": 150,
+          "base_npk_dosage_kg_acre": {"N": 46, "P": 24, "K": 14}
+        }
+      ]
+    }
+  },
+  "npk_thresholds": {
+    "N": {"low_below": 240, "high_above": 480},
+    "P": {"low_below": 15, "high_above": 35},
+    "K": {"low_below": 120, "high_above": 280}
+  },
+  "fertilizer_conversion": {
+    "urea_n_pct": 46.0,
+    "dap_p2o5_pct": 46.0,
+    "dap_n_pct": 18.0,
+    "mop_k2o_pct": 60.0
+  }
+}
