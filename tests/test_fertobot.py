@@ -166,13 +166,17 @@ async def test_get_field_probe_readings_and_offline(db_session: AsyncSession):
             await get_field_probe_readings.ainvoke({"farm_id": "farm-01", "zone_id": "Zone A"})
         )
         assert res_a["status"] == "ok"
-        assert res_a["zones"][0]["moisture_pct"] == 24.5
+        assert res_a["active_probes"] == 2
+        assert "overall_farm_status" in res_a
+        assert "farm_averages" in res_a
+        assert len(res_a["zone_alerts"]) >= 1
+        assert res_a["exact_readings"][0]["moisture_pct"] == 24.5
 
         res_b = json.loads(
             await get_field_probe_readings.ainvoke({"farm_id": "farm-01", "zone_id": "Zone B"})
         )
-        assert res_b["zones"][0]["animal_intrusion_detected"] is True
-        assert res_b["zones"][0]["animal_type"] == "Nilgai"
+        assert res_b["exact_readings"][0]["animal_intrusion_detected"] is True
+        assert res_b["exact_readings"][0]["animal_type"] == "Nilgai"
 
         res_missing = json.loads(
             await get_field_probe_readings.ainvoke({"farm_id": "farm-999"})
@@ -554,6 +558,19 @@ async def test_sarvam_strips_codec_mime_and_normalizes_audio():
     assert ";codecs" not in mime
     assert mime in ("audio/webm", "audio/wav")
     assert name.endswith((".webm", ".wav"))
+
+
+def test_normalize_farming_transcript_phonetic_fixes():
+    from app.services.sarvam_voice import normalize_farming_transcript
+
+    raw = "जोन बी में सिनचाई और खाध के साथ किटनाशक चिड़काव पम्प चालू करो"
+    fixed = normalize_farming_transcript(raw)
+    assert "ज़ोन B" in fixed
+    assert "सिंचाई" in fixed
+    assert "खाद" in fixed
+    assert "कीटनाशक" in fixed
+    assert "छिड़काव" in fixed
+    assert "पंप" in fixed
 
 
 @pytest.mark.asyncio

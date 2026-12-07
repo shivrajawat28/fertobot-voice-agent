@@ -88,12 +88,12 @@ def _normalize_soil_key(soil_type: str, kb: dict) -> str | None:
 
 @tool
 async def get_field_probe_readings(farm_id: str = "farm-01", zone_id: str | None = None) -> str:
-    """Fetch live soil NPK, moisture, pH, temperature, soil type, and recent animal intrusion alerts for a farm or zone."""
+    """Fetch farm-wide soil averages, zone anomaly alerts, and exact per-probe readings (NPK, moisture, pH, temp, intrusion, tank weight)."""
     async with _get_runtime() as rt:
         resolved_farm_id = (farm_id or "").strip() or rt.default_farm_id or "farm-01"
-        readings = await repo.get_latest_probe_readings(rt.session, resolved_farm_id, zone_id)
+        all_readings = await repo.get_latest_probe_readings(rt.session, resolved_farm_id, None)
 
-    if not readings:
+    if not all_readings:
         return json.dumps(
             {
                 "status": "offline",
@@ -103,31 +103,103 @@ async def get_field_probe_readings(farm_id: str = "farm-01", zone_id: str | None
             }
         )
 
-    payload = [
+    all_readings.sort(key=lambda r: r.zone_id)
+
+    # Filter if a specific zone/probe was requested (supports "Zone B" or "Probe B")
+    target_readings = all_readings
+    if zone_id:
+        clean_target = zone_id.strip().lower().replace("probe", "zone")
+        matched = [
+            r for r in all_readings
+            if r.zone_id.strip().lower() == clean_target
+            or r.zone_id.strip().lower().replace("zone", "").strip() == clean_target.replace("zone", "").strip()
+        ]
+        if matched:
+            target_readings = matched
+
+    # Farm-wide averages across all active probes
+    count = len(all_readings)
+    avg_moisture = round(sum(r.moisture_pct for r in all_readings) / count, 1)
+    avg_n = round(sum(r.nitrogen for r in all_readings) / count, 1)
+    avg_p = round(sum(r.phosphorus for r in all_readings) / count, 1)
+    avg_k = round(sum(r.potassium for r in all_readings) / count, 1)
+    avg_ph = round(sum(r.ph for r in all_readings) / count, 2)
+    avg_temp = round(sum(r.temperature_c for r in all_readings) / count, 1)
+
+    zone_alerts: list[str] = []
+    exact_readings: list[dict] = []
+    for r in target_readings:
+        probe_label = r.zone_id.replace("Zone", "Probe") if r.zone_id.startswith("Zone") else f"Probe {r.zone_id}"
+        issues: list[str] = []
+        if r.moisture_pct < 35:
+            issues.append(f"paani/nami kam hai ({r.moisture_pct}%), sinchai ki zaroorat hai")
+        if r.nitrogen < 180 or r.phosphorus < 14 or r.potassium < 120:
+            issues.append("khad/NPK kam hai")
+        if r.animal_intrusion_detected:
+            animal = r.animal_type or "Animal"
+            issues.append(f"{animal} intrusion alert")
+        if r.tank_weight_kg <= r.tank_empty_threshold_kg:
+            issues.append("pesticide tank khali hai")
+
+        if issues:
+            zone_alerts.append(f"{r.zone_id} ({probe_label}): " + "; ".join(issues))
+
+        exact_readings.append(
+            {
+                "zone_id": r.zone_id,
+                "probe_id": probe_label,
+                "radius_meters": r.radius_meters,
+                "soil_type": r.soil_type,
+                "nitrogen_kg_ha": r.nitrogen,
+                "phosphorus_kg_ha": r.phosphorus,
+                "potassium_kg_ha": r.potassium,
+                "moisture_pct": r.moisture_pct,
+                "moisture_status": "low - irrigation needed" if r.moisture_pct < 35 else "optimal",
+                "ph": r.ph,
+                "temperature_c": r.temperature_c,
+                "animal_intrusion_detected": r.animal_intrusion_detected,
+                "animal_type": r.animal_type,
+                "intrusion_alert_at": r.intrusion_alert_at.isoformat()
+                if r.intrusion_alert_at
+                else None,
+                "tank_weight_kg": r.tank_weight_kg,
+                "tank_empty_threshold_kg": r.tank_empty_threshold_kg,
+                "tank_empty": r.tank_weight_kg <= r.tank_empty_threshold_kg,
+                "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+            }
+        )
+
+    overall_moisture_ok = avg_moisture >= 35
+    overall_npk_ok = avg_n >= 200 and avg_p >= 16 and avg_k >= 140
+    if not zone_alerts and overall_moisture_ok and overall_npk_ok:
+        overall_farm_status = "All zones healthy: moisture and fertilizer are adequate across the farm."
+    elif overall_moisture_ok and overall_npk_ok and zone_alerts:
+        overall_farm_status = (
+            "Overall farm moisture and fertilizer are adequate, except specific zone/probe alerts below."
+        )
+    else:
+        overall_farm_status = (
+            "Farm needs attention in moisture or fertilizer; check zone_alerts."
+        )
+
+    return json.dumps(
         {
-            "zone_id": r.zone_id,
-            "radius_meters": r.radius_meters,
-            "soil_type": r.soil_type,
-            "nitrogen_kg_ha": r.nitrogen,
-            "phosphorus_kg_ha": r.phosphorus,
-            "potassium_kg_ha": r.potassium,
-            "moisture_pct": r.moisture_pct,
-            "moisture_status": "low - irrigation needed" if r.moisture_pct < 35 else "optimal",
-            "ph": r.ph,
-            "temperature_c": r.temperature_c,
-            "animal_intrusion_detected": r.animal_intrusion_detected,
-            "animal_type": r.animal_type,
-            "intrusion_alert_at": r.intrusion_alert_at.isoformat()
-            if r.intrusion_alert_at
-            else None,
-            "tank_weight_kg": r.tank_weight_kg,
-            "tank_empty_threshold_kg": r.tank_empty_threshold_kg,
-            "tank_empty": r.tank_weight_kg <= r.tank_empty_threshold_kg,
-            "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+            "status": "ok",
+            "farm_id": resolved_farm_id,
+            "active_probes": count,
+            "overall_farm_status": overall_farm_status,
+            "farm_averages": {
+                "avg_moisture_pct": avg_moisture,
+                "avg_nitrogen_kg_ha": avg_n,
+                "avg_phosphorus_kg_ha": avg_p,
+                "avg_potassium_kg_ha": avg_k,
+                "avg_ph": avg_ph,
+                "avg_temperature_c": avg_temp,
+            },
+            "zone_alerts": zone_alerts,
+            "exact_readings": exact_readings,
         }
-        for r in readings
-    ]
-    return json.dumps({"status": "ok", "farm_id": resolved_farm_id, "zones": payload})
+    )
 
 
 @tool

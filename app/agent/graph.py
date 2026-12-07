@@ -415,37 +415,21 @@ def build_agronomist_graph(
                 if isinstance(msg, ToolMessage) and msg.content:
                     try:
                         tdata = json.loads(str(msg.content))
-                        if tdata.get("status") == "ok" and "zones" in tdata:
-                            parts = []
-                            for z in tdata["zones"][:2]:
-                                zone_id = z["zone_id"]
-                                moisture = z["moisture_pct"]
-                                if z.get("animal_intrusion_detected"):
-                                    animal = z.get("animal_type") or "जानवर"
-                                    parts.append(
-                                        {
-                                            "en-IN": f"{zone_id} has a {animal} alert, please check.",
-                                            "mr-IN": f"{zone_id} मध्ये {animal} चा अलर्ट आहे, काळजी घ्या.",
-                                            "pa-IN": f"{zone_id} ਵਿੱਚ {animal} ਦਾ ਅਲਰਟ ਹੈ, ਧਿਆਨ ਰੱਖੋ।",
-                                        }.get(lang, f"{zone_id} में {animal} का अलर्ट है, ध्यान रखें।")
-                                    )
-                                elif moisture < 35:
-                                    parts.append(
-                                        {
-                                            "en-IN": f"{zone_id} moisture is low ({moisture}%), needs irrigation.",
-                                            "mr-IN": f"{zone_id} मध्ये ओलावा कमी ({moisture}%) आहे, सिंचनाची गरज आहे.",
-                                            "pa-IN": f"{zone_id} ਵਿੱਚ ਨਮੀ ਘੱਟ ({moisture}%) ਹੈ, ਸਿੰਚਾਈ ਦੀ ਲੋੜ ਹੈ।",
-                                        }.get(lang, f"{zone_id} में नमी कम ({moisture}%) है, सिंचाई की ज़रूरत है।")
-                                    )
-                                else:
-                                    parts.append(
-                                        {
-                                            "en-IN": f"{zone_id} moisture is good ({moisture}%).",
-                                            "mr-IN": f"{zone_id} मध्ये ओलावा ठीक ({moisture}%) आहे.",
-                                            "pa-IN": f"{zone_id} ਵਿੱਚ ਨਮੀ ਠੀਕ ({moisture}%) ਹੈ।",
-                                        }.get(lang, f"{zone_id} में नमी ठीक ({moisture}%) है।")
-                                    )
-                            reply = " ".join(parts)
+                        readings_list = tdata.get("exact_readings") or tdata.get("zones")
+                        if tdata.get("status") == "ok" and readings_list:
+                            alerts = tdata.get("zone_alerts") or []
+                            if not alerts:
+                                reply = {
+                                    "en-IN": "Your farm condition is good; all zones have adequate moisture and nutrients.",
+                                    "mr-IN": "तुमच्या शेताची स्थिती चांगली आहे, सर्व झोनमध्ये पुरेसा ओलावा आणि खत आहे.",
+                                    "pa-IN": "ਤੁਹਾਡੇ ਖੇਤ ਦੀ ਹਾਲਤ ਚੰਗੀ ਹੈ, ਸਾਰੇ ਜ਼ੋਨਾਂ ਵਿੱਚ ਕਾਫ਼ੀ ਨਮੀ ਅਤੇ ਖਾਦ ਮੌਜੂਦ ਹੈ।",
+                                }.get(lang, "आपके खेत की स्थिति अच्छी है, सभी ज़ोन में पर्याप्त नमी और खाद मौजूद है।")
+                            else:
+                                reply = {
+                                    "en-IN": f"Overall farm is fine, but check: {alerts[0]}",
+                                    "mr-IN": f"एकूण शेत ठीक आहे, पण लक्ष द्या: {alerts[0]}",
+                                    "pa-IN": f"ਕੁੱਲ ਮਿਲਾ ਕੇ ਖੇਤ ਠੀਕ ਹੈ, ਪਰ ਧਿਆਨ ਦਿਓ: {alerts[0]}",
+                                }.get(lang, f"आपके खेत में कुल मिलाकर खाद और नमी ठीक है, लेकिन {alerts[0]}")
                             break
                         if tdata.get("confirmation_prompt"):
                             reply = tdata["confirmation_prompt"]

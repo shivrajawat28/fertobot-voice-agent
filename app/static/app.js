@@ -4,7 +4,7 @@
  * - Pre-send live Web Speech API voice transcript preview + immediate user bubble
  * - SSE token-by-token streaming agent replies (/api/v1/agent/stream) & progressive voice reply streaming
  * - 2-step pesticide spray pump confirmation + duration timer with live countdown badge
- * - Tank load sensor auto-cutoff alert + Sarvam TTS playback
+ * - Tank load sensor auto-cutoff alert + voice audio playback
  */
 
 const state = {
@@ -18,7 +18,10 @@ const state = {
   isBusy: false,
   isRecording: false,
   mediaRecorder: null,
+  mediaStream: null,
   speechRecognition: null,
+  finalTranscript: '',
+  interimTranscript: '',
   liveTranscript: '',
   audioChunks: [],
   activeAudioElement: null,
@@ -540,11 +543,15 @@ async function refreshAfterTurn(data) {
 }
 
 async function sendTextQuery(rawQuery) {
+  if (state.isRecording) {
+    forceStopMicrophoneAndResetBuffers({ discardRecording: true });
+  }
   const query = rawQuery.trim();
   if (!query || state.isBusy) return;
 
   appendMessage({ role: 'user', text: query });
   el.chatInput.value = '';
+  clearVoiceBuffers();
   setBusy(true);
   appendLoadingBubble();
 
@@ -653,7 +660,10 @@ async function sendVoiceBlob(blob, mimeType, liveInterimFallback = '') {
     if (state.currentZoneId) {
       formData.append('zone_id', state.currentZoneId);
     }
-    formData.append('language_code', getSelectedLanguageHint() || 'unknown');
+    formData.append('language_code', getSelectedLanguageHint() || 'hi-IN');
+    if (liveInterimFallback) {
+      formData.append('browser_transcript', liveInterimFallback);
+    }
     formData.append('audio', blob, `farmer_voice.${ext}`);
 
     const resp = await fetch('/api/v1/agent/voice', {
@@ -742,8 +752,94 @@ async function simulateLoadSensor(tankWeightKg) {
   }
 }
 
+function clearVoiceBuffers() {
+  state.finalTranscript = '';
+  state.interimTranscript = '';
+  state.liveTranscript = '';
+  if (el.liveTranscriptText) {
+    el.liveTranscriptText.textContent = '';
+  }
+  if (el.chatInput) {
+    el.chatInput.value = '';
+  }
+  if (el.voicePreviewBox) {
+    el.voicePreviewBox.classList.add('hidden');
+  }
+}
+
+function stopLiveSpeechRecognition() {
+  if (state.speechRecognition) {
+    try {
+      state.speechRecognition.onresult = null;
+      state.speechRecognition.onerror = null;
+      state.speechRecognition.onend = null;
+      state.speechRecognition.abort();
+    } catch (err) {
+      try {
+        state.speechRecognition.stop();
+      } catch (_) {
+        // Ignore already stopped
+      }
+    }
+    state.speechRecognition = null;
+  }
+}
+
+function stopMediaStreamTracks() {
+  if (state.mediaStream) {
+    try {
+      state.mediaStream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch (_) {
+          // Ignore track stop errors
+        }
+      });
+    } catch (_) {
+      // Ignore
+    }
+    state.mediaStream = null;
+  }
+}
+
+function forceStopMicrophoneAndResetBuffers({ discardRecording = false } = {}) {
+  stopLiveSpeechRecognition();
+  if (state.mediaRecorder) {
+    const rec = state.mediaRecorder;
+    if (discardRecording) {
+      rec.ondataavailable = null;
+      rec.onstop = null;
+    }
+    try {
+      if (rec.state !== 'inactive') {
+        rec.stop();
+      }
+    } catch (_) {
+      // Ignore
+    }
+    if (discardRecording) {
+      state.mediaRecorder = null;
+      state.audioChunks = [];
+    }
+  }
+  if (discardRecording) {
+    stopMediaStreamTracks();
+  }
+  state.isRecording = false;
+  el.micBtn.classList.remove('mic-recording');
+  if (discardRecording) {
+    clearVoiceBuffers();
+  } else {
+    el.voicePreviewBox.classList.add('hidden');
+    el.liveTranscriptText.textContent = '';
+    el.chatInput.value = '';
+  }
+}
+
 function startLiveSpeechRecognition() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  state.finalTranscript = '';
+  state.interimTranscript = '';
   state.liveTranscript = '';
   if (!SpeechRecognition) {
     el.liveTranscriptText.textContent = 'ऑडियो रिकॉर्ड हो रहा है... (लाइव ट्रांसक्रिप्ट समर्थित नहीं)';
@@ -756,18 +852,21 @@ function startLiveSpeechRecognition() {
     recognition.interimResults = true;
     recognition.continuous = true;
 
-    let finalized = '';
     recognition.onresult = (event) => {
-      let interim = '';
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      if (!state.isRecording) return;
+      let finalChunk = '';
+      let interimChunk = '';
+      for (let i = 0; i < event.results.length; i += 1) {
         const piece = event.results[i][0]?.transcript || '';
         if (event.results[i].isFinal) {
-          finalized += piece + ' ';
+          finalChunk += piece + ' ';
         } else {
-          interim += piece;
+          interimChunk += piece;
         }
       }
-      const combined = (finalized + interim).trim();
+      state.finalTranscript = finalChunk.trim();
+      state.interimTranscript = interimChunk.trim();
+      const combined = `${state.finalTranscript} ${state.interimTranscript}`.trim();
       state.liveTranscript = combined;
       if (combined) {
         el.liveTranscriptText.textContent = `"${combined}"`;
@@ -786,29 +885,8 @@ function startLiveSpeechRecognition() {
   }
 }
 
-function stopLiveSpeechRecognition() {
-  if (state.speechRecognition) {
-    try {
-      state.speechRecognition.stop();
-    } catch (err) {
-      // Ignore already stopped
-    }
-    state.speechRecognition = null;
-  }
-}
-
-async function toggleRecording() {
-  if (state.isRecording && state.mediaRecorder) {
-    stopLiveSpeechRecognition();
-    state.mediaRecorder.stop();
-    state.isRecording = false;
-    el.micBtn.classList.remove('mic-recording');
-    el.voicePreviewBox.classList.add('hidden');
-    el.chatInput.value = '';
-    return;
-  }
-
-  if (state.isBusy) return;
+async function startRecording() {
+  if (state.isBusy || state.isRecording) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     appendMessage({
       role: 'assistant',
@@ -816,6 +894,9 @@ async function toggleRecording() {
     });
     return;
   }
+
+  // Force-reset all transcript buffers before starting a new voice session
+  clearVoiceBuffers();
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -826,10 +907,10 @@ async function toggleRecording() {
       : new MediaRecorder(stream);
 
     state.audioChunks = [];
+    state.mediaStream = stream;
     state.mediaRecorder = recorder;
     state.isRecording = true;
 
-    el.chatInput.value = '';
     el.liveTranscriptText.textContent = 'बोलिए, आपकी आवाज़ यहाँ लाइव दिखेगी...';
     el.micBtn.classList.add('mic-recording');
     el.voicePreviewBox.classList.remove('hidden');
@@ -843,12 +924,13 @@ async function toggleRecording() {
 
     recorder.onstop = () => {
       stopLiveSpeechRecognition();
-      stream.getTracks().forEach((t) => t.stop());
+      stopMediaStreamTracks();
       const finalMime = recorder.mimeType || 'audio/webm';
       const audioBlob = new Blob(state.audioChunks, { type: finalMime });
-      const liveSnapshot = state.liveTranscript;
-      state.liveTranscript = '';
-      el.chatInput.value = '';
+      const liveSnapshot = state.liveTranscript.trim();
+      state.mediaRecorder = null;
+      state.audioChunks = [];
+      clearVoiceBuffers();
       if (audioBlob.size > 0) {
         sendVoiceBlob(audioBlob, finalMime, liveSnapshot);
       }
@@ -856,15 +938,20 @@ async function toggleRecording() {
 
     recorder.start();
   } catch (err) {
-    stopLiveSpeechRecognition();
-    state.isRecording = false;
-    el.micBtn.classList.remove('mic-recording');
-    el.voicePreviewBox.classList.add('hidden');
+    forceStopMicrophoneAndResetBuffers({ discardRecording: true });
     appendMessage({
       role: 'assistant',
       text: 'माइक्रोफ़ोन की अनुमति नहीं मिली। कृपया ब्राउज़र अनुमति दें या लिखकर पूछें।',
     });
   }
+}
+
+async function toggleRecording() {
+  if (state.isRecording) {
+    forceStopMicrophoneAndResetBuffers({ discardRecording: false });
+    return;
+  }
+  await startRecording();
 }
 
 // --- Event Listeners ---

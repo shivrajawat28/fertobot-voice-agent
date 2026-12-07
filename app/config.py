@@ -25,7 +25,7 @@ class Settings(BaseSettings):
 
     # LLM (Groq)
     groq_api_key: str = ""
-    groq_model: str = "openai/gpt-oss-120b"
+    groq_model: str = "openai/gpt-oss-20b"
     llm_max_tokens: int = 220
     llm_temperature: float = 0.1
 

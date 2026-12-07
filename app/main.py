@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,7 +24,12 @@ from app.db import repository as repo
 from app.db.models import Farm, ProbeReading, PumpActionLog
 from app.db.session import get_db, init_db
 from app.services.mqtt_pump import PumpControlService, pump_timer_manager
-from app.services.sarvam_voice import SarvamVoiceError, SarvamVoiceService
+from app.services.sarvam_voice import (
+    SarvamVoiceError,
+    SarvamVoiceService,
+    close_shared_sarvam_client,
+    normalize_farming_transcript,
+)
 from scripts.seed_demo_data import seed_if_empty
 
 logger = logging.getLogger(__name__)
@@ -42,6 +48,7 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Startup seed check skipped: %s", exc)
     yield
+    await close_shared_sarvam_client()
 
 
 app = FastAPI(
@@ -304,7 +311,8 @@ async def query_voice_agent(
     farmer_id: str = Form(...),
     farm_id: str = Form(...),
     zone_id: str | None = Form(None),
-    language_code: str = Form("unknown"),
+    language_code: str = Form("hi-IN"),
+    browser_transcript: str | None = Form(None),
     audio: UploadFile = File(...),
     session: AsyncSession = Depends(get_db),
     sarvam: SarvamVoiceService = Depends(get_sarvam_service),
@@ -341,13 +349,22 @@ async def query_voice_agent(
             audio_bytes=audio_bytes,
             filename=audio.filename or "voice.wav",
             content_type=audio.content_type or "audio/wav",
-            language_code=language_code,
+            language_code=language_code or "hi-IN",
         )
     except SarvamVoiceError as exc:
         logger.error("Voice STT upstream failure: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    if not stt.transcript:
+    def _valid_word_chars(text: str | None) -> int:
+        return len(re.sub(r"[^\w\u0900-\u097f\u0a00-\u0a7f]", "", text or ""))
+
+    final_transcript = normalize_farming_transcript(stt.transcript)
+    clean_browser_tx = normalize_farming_transcript(browser_transcript or "")
+    if _valid_word_chars(final_transcript) < 2 and _valid_word_chars(clean_browser_tx) >= 2:
+        logger.info("Using normalized browser_transcript fallback for unclear Sarvam STT output.")
+        final_transcript = clean_browser_tx
+
+    if not final_transcript:
         unclear_msg = "आवाज़ साफ़ सुनाई नहीं दी, कृपया फिर से बोलें।"
         lang = "hi-IN" if language_code == "unknown" else language_code
         audio_b64 = None
@@ -374,7 +391,7 @@ async def query_voice_agent(
     result = await invoke_agronomist(
         farmer_id=farmer_id,
         farm_id=farm_id,
-        raw_input=stt.transcript,
+        raw_input=final_transcript,
         hint_language_code=stt.language_code,
         zone_id=zone_id,
     )
@@ -398,7 +415,7 @@ async def query_voice_agent(
     return AgentResponse(
         reply_text=reply_text,
         language_code=detected_lang,
-        transcript=stt.transcript,
+        transcript=final_transcript,
         audio_base64=audio_b64,
         audio_format=audio_fmt,
         quota_exceeded=bool(result.get("quota_exceeded", False)),
