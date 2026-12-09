@@ -23,7 +23,12 @@ from app.config import get_settings
 from app.db import repository as repo
 from app.db.models import Farm, ProbeReading, PumpActionLog
 from app.db.session import get_db, init_db
-from app.services.mqtt_pump import PumpControlService, pump_timer_manager
+from app.services.mqtt_pump import (
+    PumpControlService,
+    detect_serial_port,
+    pump_timer_manager,
+    serial_pump_bridge,
+)
 from app.services.sarvam_voice import (
     SarvamVoiceError,
     SarvamVoiceService,
@@ -47,8 +52,14 @@ async def lifespan(app: FastAPI):
             logger.info("Auto-seeded demo farms and probe telemetry on startup.")
     except Exception as exc:  # noqa: BLE001
         logger.warning("Startup seed check skipped: %s", exc)
+    if serial_pump_bridge.enabled:
+        logger.info(
+            "USB serial pump bridge enabled (port: %s)",
+            serial_pump_bridge.configured_port or detect_serial_port() or "none detected yet",
+        )
     yield
     await close_shared_sarvam_client()
+    serial_pump_bridge.close()
 
 
 app = FastAPI(
@@ -104,8 +115,8 @@ class AgentResponse(BaseModel):
 
 
 class TelemetryIngestRequest(BaseModel):
-    farm_id: str
-    zone_id: str
+    farm_id: str = Field(..., min_length=1, max_length=64)
+    zone_id: str = Field(..., min_length=1, max_length=64)
     radius_meters: float = 25.0
     soil_type: str
     nitrogen: float
@@ -782,3 +793,21 @@ async def pump_webhook_sink(body: dict) -> dict:
     """Local HTTP webhook adapter endpoint simulating an IoT relay gateway fallback."""
     logger.info("HTTP Webhook Pump Sink triggered: %s", body)
     return {"received": True, "adapter": "fertobot-http-relay-fallback", "data": body}
+
+
+@app.get("/api/v1/hardware/serial")
+async def serial_bridge_status(probe: bool = True) -> dict:
+    """Show the USB serial (ESP32-S3) bridge state; `probe` sends STATUS to the board."""
+    board = None
+    if probe and serial_pump_bridge.enabled:
+        res = await serial_pump_bridge.send_async("STATUS")
+        board = {"ok": res.ok, "reply": res.ack, "detail": res.detail}
+    return {
+        "board": board,
+        "enabled": serial_pump_bridge.enabled,
+        "configured_port": serial_pump_bridge.configured_port or None,
+        "detected_port": detect_serial_port(),
+        "connected_port": serial_pump_bridge.port,
+        "baudrate": serial_pump_bridge.baudrate,
+        "last_command": serial_pump_bridge.last_state,
+    }

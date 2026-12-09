@@ -1,74 +1,62 @@
 # FertoBot — Hardware Team Integration Handoff Guide
 
-This document explains how to connect the **FertoBot AI Agronomist** backend to physical field hardware (ESP32 / microcontroller relay boards, soil NPK/moisture probes, camera intrusion alerts, and tank load sensors).
+This guide is for connecting the **FertoBot AI Agronomist** backend to field hardware: ESP32 or other microcontroller relay boards, soil NPK/moisture probes, camera intrusion alerts and tank load sensors.
+
+**Production architecture:**
+
+```
+                    ┌──────────── MQTT (QoS 1, optional TLS) ────────────┐
+ Voice / text  ──►  │ fertobot/{farm_id}/{zone_id}/pump/control          │ ──► Field relay / ESP32 gateway
+ Spray timer   ──►  │   fallback if broker unreachable:                  │
+ Load cutoff   ──►  │ HTTP POST → PUMP_WEBHOOK_URL                       │
+                    └────────────────────────────────────────────────────┘
+ Field probes  ──►  POST /api/v1/telemetry/ingest        (NPK, moisture, pH, temp, intrusion, tank)
+ Load cell     ──►  POST /api/v1/telemetry/load-sensor   (tank weight → automatic pump OFF when empty)
+```
+
+The backend sends every pump command (voice/text ON or OFF, spray-timer completion and load-sensor emergency cutoff) through `PumpControlService.dispatch_pump_command` in `app/services/mqtt_pump.py`. MQTT is always tried first. If the broker can't be reached within 3 s, the same command is POSTed to `PUMP_WEBHOOK_URL`.
 
 ---
 
-## 1. `.env` Variables Needed From the Hardware Teammate
+## 1. `.env` settings for production
 
-All hardware transport settings live in [app/config.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/config.py#L42-L49) and [.env.example](file:///Users/shivrajawat/Documents/fertobot-voiceagent/.env.example#L23-L30).
+All of these live in `app/config.py` (class `Settings`) and `.env.example`.
 
-| `.env` Variable | Default Value | What Your Hardware Teammate Must Provide |
+| `.env` variable | Default | What to set for the field deployment |
 | :--- | :--- | :--- |
-| `MQTT_BROKER_HOST` | `localhost` | IP address or hostname of the MQTT broker (e.g., local Mosquitto IP `192.168.1.50` or broker domain). |
-| `MQTT_BROKER_PORT` | `1883` | Broker TCP port (typically `1883` for standard MQTT). |
-| `MQTT_USERNAME` | *(empty)* | Broker username if authentication is enabled on the broker (leave blank if unauthenticated). |
-| `MQTT_PASSWORD` | *(empty)* | Broker password if authentication is enabled (leave blank if unauthenticated). |
-| `MQTT_CLIENT_ID` | `fertobot-backend` | Optional unique client ID for the backend publisher (usually keep default). |
-| `PUMP_WEBHOOK_URL` | `http://localhost:8000/api/v1/hardware/webhook-sink` | HTTP endpoint on the hardware/ESP32 gateway to receive pump `ON`/`OFF` POST requests if MQTT fails or is unused. |
-| `PUMP_WEBHOOK_TIMEOUT_SEC` | `5.0` | Timeout in seconds for the HTTP webhook fallback request. |
+| `MQTT_BROKER_HOST` | `localhost` | Broker IP or hostname, such as a farm Mosquitto at `192.168.1.50` or `xxxx.s1.eu.hivemq.cloud`. |
+| `MQTT_BROKER_PORT` | `1883` | `1883` for plain MQTT, `8883` for MQTT over TLS. |
+| `MQTT_USERNAME` | *(empty)* | Broker username. Leave blank if the broker has no auth. |
+| `MQTT_PASSWORD` | *(empty)* | Broker password. Leave blank if the broker has no auth. |
+| `MQTT_CLIENT_ID` | `fertobot-backend` | Backend publisher client ID. It must be unique on the broker. |
+| `MQTT_TLS_ENABLED` | `false` | `true` for TLS brokers such as HiveMQ Cloud, AWS IoT or EMQX Cloud. Uses the system trust store. |
+| `MQTT_TLS_CA_FILE` | *(empty)* | Optional path to a custom CA bundle (PEM), for self-signed or private brokers. |
+| `PUMP_WEBHOOK_URL` | `http://localhost:8000/api/v1/hardware/webhook-sink` | HTTP endpoint on your gateway that receives pump commands when MQTT is down. The default is a local sink that only logs. |
+| `PUMP_WEBHOOK_TIMEOUT_SEC` | `5.0` | Timeout for the webhook POST. |
+| `SERIAL_ENABLED` | `false` | **Keep `false` in production.** Local bench testing only (see section 5). |
 
-### Zero-Code-Changes Compatibility Check
-- **Standard MQTT (port `1883`, no auth or username/password) & HTTP Webhook Fallback:** **Yes — zero Python code changes needed.** Pasting the hardware teammate's values into `.env` and restarting `uvicorn` immediately connects live hardware.
-- **Important Note on TLS / Port `8883` (`MQTT_TLS_ENABLED`):** `MQTT_TLS_ENABLED` is **not** currently defined in `app/config.py`, and `aiomqtt.Client(...)` in `app/services/mqtt_pump.py` does not pass `tls_context` yet. If the hardware teammate's broker requires TLS/SSL (e.g., HiveMQ Cloud or AWS IoT on port `8883`), a small `tls_context=ssl.create_default_context()` update in `app/services/mqtt_pump.py` will be required first.
-
----
-
-## 2. Exact File & Line References (For Payload / Topic Customization)
-
-If the hardware firmware expects a different MQTT topic format, JSON field names, or telemetry schema, modify only these exact locations:
-
-1. **Outgoing MQTT Topic (`fertobot/{farm_id}/{zone_id}/pump/control`):**
-   - File: [app/services/mqtt_pump.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/services/mqtt_pump.py#L52-L57)
-   - Function: `PumpControlService.build_topic(farm_id, zone_id)` (lines 52–57)
-
-2. **Outgoing Pump `ON` / `OFF` JSON Payload:**
-   - File: [app/services/mqtt_pump.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/services/mqtt_pump.py#L60-L78)
-   - Function: `PumpControlService.build_payload(zone_id, action, duration_minutes, mode, reason)` (lines 60–78)
-
-3. **MQTT Publish + Automatic HTTP Webhook Fallback (`PUMP_WEBHOOK_URL`):**
-   - File: [app/services/mqtt_pump.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/services/mqtt_pump.py#L80-L177)
-   - Function: `PumpControlService.dispatch_pump_command(...)`
-     - MQTT publish (`aiomqtt.Client`, QoS `1`, 3s timeout): lines 97–114
-     - HTTP `POST` fallback to `PUMP_WEBHOOK_URL`: lines 122–168
-   - Background auto-cutoff timer (sends `"OFF"` with `"reason": "TIMER_COMPLETED"` when spray duration expires): `PumpTimerManager.start_timer(...)` in [app/services/mqtt_pump.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/services/mqtt_pump.py#L216-L286)
-
-4. **Incoming Soil Probe Telemetry Endpoint (`POST /api/v1/telemetry/ingest`):**
-   - Schema: `TelemetryIngestRequest` in [app/main.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/main.py#L106-L120)
-   - Handler: `ingest_probe_telemetry(...)` in [app/main.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/main.py#L627-L658)
-
-5. **Incoming Tank Load-Sensor Telemetry & Auto-Cutoff Endpoint (`POST /api/v1/telemetry/load-sensor`):**
-   - Schema: `LoadSensorTelemetryRequest` in [app/main.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/main.py#L123-L128)
-   - Handler (auto-publishes MQTT `"OFF"` with `"reason": "TANK_EMPTY_LOAD_SENSOR"` when `tank_weight_kg <= tank_empty_threshold_kg`): `ingest_load_sensor_telemetry(...)` in [app/main.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/app/main.py#L669-L758)
-
-6. **Local Reference Subscriber Simulator:**
-   - File: [scripts/simulate_hardware.py](file:///Users/shivrajawat/Documents/fertobot-voiceagent/scripts/simulate_hardware.py#L17-L46) (subscribes to `fertobot/+/+/pump/control`)
+No code changes are needed. Paste the values into `.env` and restart `uvicorn`.
 
 ---
 
-## 3. Ready-to-Share Hardware Integration Contract
+## 2. Pump control: what your hardware receives
 
-Copy and send the specification below directly to your hardware teammate:
+### A. MQTT (primary): subscribe with QoS 1
 
-```markdown
-### FertoBot Hardware Integration Spec (ESP32 / IoT Gateway)
+- **Topic:** `fertobot/{farm_id}/{zone_id}/pump/control`
+  - Wildcard subscription: `fertobot/+/+/pump/control`
+  - Example: `fertobot/farm-01/Zone B/pump/control`. `zone_id` keeps its spaces. The characters `/`, `+` and `#` are replaced with `_`.
+- **Payload:** UTF-8 JSON.
 
-#### A. Pump Relay Control (Subscribe via MQTT — QoS 1)
-- **Topic Pattern (wildcard):** `fertobot/+/+/pump/control`
-  - **Exact Topic Format:** `fertobot/{farm_id}/{zone_id}/pump/control`
-  - *Example:* `fertobot/farm-01/Zone B/pump/control` *(Note: zone_id keeps its space if named `Zone B`)*
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `command` | `"ON"` \| `"OFF"` | Relay state to apply. |
+| `zone` | string | Zone ID (same as in the topic). |
+| `duration_sec` | int | Run time for `ON` (60–14400 s; the backend caps at 240 min). Always `0` for `OFF`. |
+| `mode` | string, optional | Currently `"pesticide_spray"`. |
+| `reason` | string, optional | Only on `OFF`. `"TIMER_COMPLETED"` means the spray timer ran out. `"TANK_EMPTY_LOAD_SENSOR"` means an emergency cutoff. Missing means a manual OFF by voice or text. |
 
-- **Payload on Pump ON (Timed Pesticide Spray):**
+**Pump ON (timed pesticide spray, after the farmer has confirmed):**
 ```json
 {
   "command": "ON",
@@ -78,7 +66,18 @@ Copy and send the specification below directly to your hardware teammate:
 }
 ```
 
-- **Payload on Pump OFF (Manual Stop / Timer End / Tank Empty Cutoff):**
+**Pump OFF: spray timer finished:**
+```json
+{
+  "command": "OFF",
+  "zone": "Zone B",
+  "duration_sec": 0,
+  "mode": "pesticide_spray",
+  "reason": "TIMER_COMPLETED"
+}
+```
+
+**Pump OFF: load-sensor emergency cutoff:**
 ```json
 {
   "command": "OFF",
@@ -88,10 +87,15 @@ Copy and send the specification below directly to your hardware teammate:
   "reason": "TANK_EMPTY_LOAD_SENSOR"
 }
 ```
-*(Possible `reason` values: `"TIMER_COMPLETED"`, `"TANK_EMPTY_LOAD_SENSOR"`, or omitted on manual OFF.)*
 
-- **Optional HTTP Webhook Alternative (if using HTTP instead of MQTT):**
-  Expose a `POST` endpoint on your gateway and share its URL for `PUMP_WEBHOOK_URL`. The backend will `POST` this JSON when MQTT is unavailable:
+**Firmware requirements:**
+1. Treat `OFF` as highest priority and apply it right away, whatever the current state.
+2. On `ON`, also start a **local** timer of `duration_sec` and switch the relay off when it ends, even if the backend's `TIMER_COMPLETED` OFF never arrives (for example because the network is down).
+3. Messages are QoS 1, so a command can arrive twice. Applying the same command again must be harmless.
+
+### B. HTTP webhook (fallback)
+
+If the broker is unreachable, the backend sends `POST PUMP_WEBHOOK_URL` with `Content-Type: application/json`:
 ```json
 {
   "topic": "fertobot/farm-01/Zone B/pump/control",
@@ -105,33 +109,19 @@ Copy and send the specification below directly to your hardware teammate:
   }
 }
 ```
+`payload` is exactly the MQTT payload. Reply with any `2xx` to acknowledge. A status of `4xx` or `5xx`, or a timeout, is logged as a failed actuation in the pump audit log.
 
 ---
 
-#### B. Load Sensor Telemetry (Hardware -> Backend HTTP POST)
-Send a `POST` request whenever tank weight changes or drops below the empty threshold (`2.0 kg` default). If `tank_weight_kg <= tank_empty_threshold_kg`, the backend immediately cancels the timer and sends a pump `OFF` command.
+## 3. Telemetry: what your hardware sends to the backend
 
-- **URL:** `POST http://<BACKEND_HOST>:8000/api/v1/telemetry/load-sensor`
-- **Headers:** `Content-Type: application/json`
-- **Body:**
-```json
-{
-  "farm_id": "farm-01",
-  "zone_id": "Zone B",
-  "tank_weight_kg": 1.2,
-  "tank_empty_threshold_kg": 2.0,
-  "language_code": "hi-IN"
-}
-```
+Base URL: `http://<BACKEND_HOST>:8000`. All requests use `Content-Type: application/json`. A `422` response means the body failed validation, and the response lists the bad fields. A `404` means the `farm_id`, or for the load sensor the `zone_id`, is unknown.
 
----
+### A. Soil probe and animal intrusion: `POST /api/v1/telemetry/ingest`
 
-#### C. Soil Probe & Animal Intrusion Telemetry (Hardware -> Backend HTTP POST)
-Send periodic probe readings (NPK, moisture, pH, temperature, camera animal alert, and tank weight):
+Send periodically, for example every 5–15 minutes per zone, and immediately when the camera detects an animal.
 
-- **URL:** `POST http://<BACKEND_HOST>:8000/api/v1/telemetry/ingest`
-- **Headers:** `Content-Type: application/json`
-- **Body:**
+<!-- schema:telemetry-ingest -->
 ```json
 {
   "farm_id": "farm-01",
@@ -150,4 +140,89 @@ Send periodic probe readings (NPK, moisture, pH, temperature, camera animal aler
   "tank_empty_threshold_kg": 2.0
 }
 ```
+
+| Field | Type | Required | Notes |
+| :--- | :--- | :--- | :--- |
+| `farm_id` | string (1–64) | yes | Must be an existing farm. |
+| `zone_id` | string (1–64) | yes | Creates the zone on its first reading. |
+| `radius_meters` | float | no (25.0) | Probe coverage radius. |
+| `soil_type` | string | yes | E.g. `Alluvial`, `Black`, `Red`, `Laterite`, `Sandy`, `Clay`. |
+| `nitrogen`, `phosphorus`, `potassium` | float | yes | Units: kg/ha. |
+| `moisture_pct` | float | yes | Volumetric soil moisture, %. |
+| `ph` | float | yes | Soil pH. |
+| `temperature_c` | float | yes | Soil temperature, °C. |
+| `animal_intrusion_detected` | bool | no (false) | `true` raises an intrusion alert with the time of this reading. |
+| `animal_type` | string \| null | no | E.g. `"Nilgai"`, `"Wild Boar"`. |
+| `tank_weight_kg` | float | no (18.5) | Current pesticide tank weight. |
+| `tank_empty_threshold_kg` | float | no (2.0) | Weight at or below which the tank counts as empty. |
+
+Response: `{"status": "ingested", "reading_id": 42, "zone_id": "Zone B"}`
+
+### B. Tank load sensor and auto-cutoff: `POST /api/v1/telemetry/load-sensor`
+
+Send whenever the tank weight changes noticeably, and at least every few seconds while the pump is running. If `tank_weight_kg <= tank_empty_threshold_kg`, the backend cancels the spray timer, publishes pump `OFF` with `"reason": "TANK_EMPTY_LOAD_SENSOR"`, and returns a spoken alert.
+
+<!-- schema:load-sensor -->
+```json
+{
+  "farm_id": "farm-01",
+  "zone_id": "Zone B",
+  "tank_weight_kg": 1.2,
+  "tank_empty_threshold_kg": 2.0,
+  "language_code": "hi-IN"
+}
 ```
+
+| Field | Type | Required | Notes |
+| :--- | :--- | :--- | :--- |
+| `farm_id` | string (1–64) | yes | Must be an existing farm. |
+| `zone_id` | string (1–64) | yes | The zone must already have at least one `/telemetry/ingest` reading. |
+| `tank_weight_kg` | float, 0–5000 | yes | Current load-cell weight. |
+| `tank_empty_threshold_kg` | float, 0–500 | no | If missing, the zone's last threshold is used (default 2.0). |
+| `language_code` | string | no (`hi-IN`) | Alert language: `hi-IN`, `mr-IN`, `pa-IN` or `en-IN`. |
+
+Response when the tank is OK: `{"status": "ok", "tank_empty": false, "pump_forced_off": false, ...}`
+
+Response on cutoff:
+```json
+{
+  "status": "emergency_cutoff",
+  "farm_id": "farm-01",
+  "zone_id": "Zone B",
+  "tank_weight_kg": 1.2,
+  "tank_empty_threshold_kg": 2.0,
+  "tank_empty": true,
+  "pump_forced_off": true,
+  "mqtt_payload": {"command": "OFF", "zone": "Zone B", "duration_sec": 0, "mode": "pesticide_spray", "reason": "TANK_EMPTY_LOAD_SENSOR"},
+  "alert_text": "चेतावनी: लोड सेंसर के अनुसार कीटनाशक टैंक खाली हो गया है, ...",
+  "audio_base64": "<WAV base64 or null>",
+  "audio_format": "wav",
+  "language_code": "hi-IN"
+}
+```
+
+**Recommended:** also cut the relay locally on the field board when its own load cell reads empty. Don't rely only on the round trip to the backend.
+
+---
+
+## 4. Where to change things in the code
+
+| What | Where |
+| :--- | :--- |
+| MQTT topic format | `PumpControlService.build_topic` in `app/services/mqtt_pump.py` |
+| Pump JSON payload | `PumpControlService.build_payload` in `app/services/mqtt_pump.py` |
+| MQTT publish, TLS and webhook fallback | `PumpControlService._dispatch_network` / `_mqtt_tls_context` in `app/services/mqtt_pump.py` |
+| Spray auto-OFF timer (`TIMER_COMPLETED`) | `PumpTimerManager.start_timer` in `app/services/mqtt_pump.py` |
+| Probe telemetry schema and handler | `TelemetryIngestRequest` / `ingest_probe_telemetry` in `app/main.py` |
+| Load-sensor schema and cutoff | `LoadSensorTelemetryRequest` / `ingest_load_sensor_telemetry` in `app/main.py` |
+| Local MQTT subscriber for testing | `scripts/simulate_hardware.py` (subscribes to `fertobot/+/+/pump/control`) |
+
+The tests in `tests/test_production_hardware.py` read the JSON examples in section 3 of this file and post them to the API. If you change a schema, update this document too, or those tests will fail.
+
+---
+
+## 5. Optional: USB serial bench testing (not for production)
+
+For desk testing with an ESP32-S3 plugged into the developer's laptop, set `SERIAL_ENABLED=true`. Each pump command is then **also** written over USB as `PUMP_ON:<duration_sec>` or `PUMP_OFF` at 115200 baud. The flow is otherwise unchanged and MQTT/webhook still run first. A missing or unresponsive board never blocks or fails a pump command. The firmware and flashing steps are in `firmware/esp32_s3_pump_led/README.md`, and you can check the bridge at `GET /api/v1/hardware/serial`.
+
+Leave `SERIAL_ENABLED=false` on servers. With it off, the serial adapter is never invoked.
