@@ -15,9 +15,21 @@ from app.config import get_settings
 from app.db.models import Base
 
 
+def normalize_database_url(raw_url: str | None) -> str:
+    """Normalize Render/Postgres URLs to asyncpg and fall back to local SQLite if empty."""
+    url = (raw_url or "").strip()
+    if not url:
+        return "sqlite+aiosqlite:///./fertobot.db"
+    if url.startswith("postgres://"):
+        return "postgresql+asyncpg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+asyncpg://" + url[len("postgresql://") :]
+    return url
+
+
 def build_engine(database_url: str | None = None) -> AsyncEngine:
     """Create an async SQLAlchemy engine for PostgreSQL (asyncpg) or SQLite (tests)."""
-    url = database_url or get_settings().database_url
+    url = normalize_database_url(database_url or get_settings().database_url)
     kwargs: dict = {"echo": False, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs = {"echo": False}

@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: fertobot-staging
+    env: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: SERIAL_ENABLED
+        value: "false"
+      - key: DAILY_CHAR_LIMIT
+        value: "1000"
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
+      - key: LLM_MAX_TOKENS
+        value: "220"
+      - key: SARVAM_STT_MODEL
+        value: saaras:v3
+      - key: SARVAM_TTS_MODEL
+        value: bulbul:v3
+      - key: SARVAM_TTS_SPEAKER
+        value: shubh
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: MQTT_BROKER_HOST
+        sync: false
+      - key: MQTT_BROKER_PORT
+        sync: false
+      - key: MQTT_USERNAME
+        sync: false
+      - key: MQTT_PASSWORD
+        sync: false
+      - key: MQTT_TLS_ENABLED
+        sync: false
+      - key: PUMP_WEBHOOK_URL
+        sync: false
