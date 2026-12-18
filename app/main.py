@@ -200,16 +200,23 @@ async def query_text_agent(
 ) -> AgentResponse:
     """Process a farmer's text query through quota, guardrails, and stateless LangGraph."""
     settings = get_settings()
-    _, invoke_agronomist = build_agronomist_graph(
-        session=session, pump_service=pump_svc, llm_override=llm_override
-    )
-    result = await invoke_agronomist(
-        farmer_id=payload.farmer_id,
-        farm_id=payload.farm_id,
-        raw_input=payload.query,
-        hint_language_code=payload.language_code,
-        zone_id=payload.zone_id,
-    )
+    try:
+        _, invoke_agronomist = build_agronomist_graph(
+            session=session, pump_service=pump_svc, llm_override=llm_override
+        )
+        result = await invoke_agronomist(
+            farmer_id=payload.farmer_id,
+            farm_id=payload.farm_id,
+            raw_input=payload.query,
+            hint_language_code=payload.language_code,
+            zone_id=payload.zone_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Unhandled error in /api/v1/agent/text: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Agronomist agent execution failed: {exc}",
+        ) from exc
 
     reply_text = result.get("final_reply", "")
     lang = result.get("language_code", "hi-IN")
@@ -256,26 +263,37 @@ async def stream_text_agent(
 ) -> StreamingResponse:
     """SSE endpoint streaming token-by-token reply text followed by TTS audio."""
     settings = get_settings()
-    _, invoke_agronomist = build_agronomist_graph(
-        session=session, pump_service=pump_svc, llm_override=llm_override
-    )
-    result = await invoke_agronomist(
-        farmer_id=payload.farmer_id,
-        farm_id=payload.farm_id,
-        raw_input=payload.query,
-        hint_language_code=payload.language_code,
-        zone_id=payload.zone_id,
-    )
-
-    reply_text = result.get("final_reply", "")
-    lang = result.get("language_code", "hi-IN")
-    audio_b64 = result.get("precached_audio_base64")
-    audio_fmt = "wav" if audio_b64 else None
-    has_pending, pending_info = await _pending_payload(
-        session, payload.farmer_id, payload.farm_id
-    )
 
     async def event_generator():
+        yield _sse_event("status", {"state": "thinking"})
+        try:
+            _, invoke_agronomist = build_agronomist_graph(
+                session=session, pump_service=pump_svc, llm_override=llm_override
+            )
+            result = await invoke_agronomist(
+                farmer_id=payload.farmer_id,
+                farm_id=payload.farm_id,
+                raw_input=payload.query,
+                hint_language_code=payload.language_code,
+                zone_id=payload.zone_id,
+            )
+            reply_text = result.get("final_reply", "")
+            lang = result.get("language_code", "hi-IN")
+            audio_b64 = result.get("precached_audio_base64")
+            audio_fmt = "wav" if audio_b64 else None
+            has_pending, pending_info = await _pending_payload(
+                session, payload.farmer_id, payload.farm_id
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Unhandled error in /api/v1/agent/stream: %s", exc)
+            reply_text = "तकनीकी समस्या आई है, कृपया थोड़ी देर बाद पुनः प्रयास करें।"
+            lang = payload.language_code or "hi-IN"
+            audio_b64 = None
+            audio_fmt = None
+            has_pending = False
+            pending_info = None
+            result = {}
+
         yield _sse_event(
             "meta",
             {
@@ -292,9 +310,8 @@ async def stream_text_agent(
         for idx, word in enumerate(words):
             chunk = word if idx == 0 else " " + word
             yield _sse_event("token", {"token": chunk})
-            await asyncio.sleep(0.025)
+            await asyncio.sleep(0.02)
 
-        nonlocal audio_b64, audio_fmt
         if payload.include_audio and not audio_b64 and reply_text:
             try:
                 tts = await sarvam.text_to_speech(reply_text, language_code=lang)
@@ -435,81 +452,6 @@ async def query_voice_agent(
         blocked_reason=result.get("blocked_reason"),
         pending_confirmation=has_pending,
         pending_pump_details=pending_info,
-    )
-
-
-def _sse_event(event: str, data: dict) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-
-@app.post("/api/v1/agent/stream")
-async def stream_text_agent(
-    payload: TextQueryRequest,
-    session: AsyncSession = Depends(get_db),
-    sarvam: SarvamVoiceService = Depends(get_sarvam_service),
-    pump_svc: PumpControlService = Depends(get_pump_service),
-    llm_override: Any | None = Depends(get_llm_override),
-) -> StreamingResponse:
-    """SSE endpoint streaming token-by-token reply text followed by TTS audio."""
-    settings = get_settings()
-    _, invoke_agronomist = build_agronomist_graph(
-        session=session, pump_service=pump_svc, llm_override=llm_override
-    )
-    result = await invoke_agronomist(
-        farmer_id=payload.farmer_id,
-        farm_id=payload.farm_id,
-        raw_input=payload.query,
-        hint_language_code=payload.language_code,
-        zone_id=payload.zone_id,
-    )
-
-    reply_text = result.get("final_reply", "")
-    lang = result.get("language_code", "hi-IN")
-    audio_b64 = result.get("precached_audio_base64")
-    audio_fmt = "wav" if audio_b64 else None
-    has_pending, pending_info = await _pending_payload(
-        session, payload.farmer_id, payload.farm_id
-    )
-
-    async def event_generator():
-        yield _sse_event(
-            "meta",
-            {
-                "language_code": lang,
-                "quota_exceeded": bool(result.get("quota_exceeded", False)),
-                "used_chars_today": int(result.get("used_chars_today", 0)),
-                "daily_char_limit": settings.daily_char_limit,
-                "blocked_reason": result.get("blocked_reason"),
-                "pending_confirmation": has_pending,
-                "pending_pump_details": pending_info,
-            },
-        )
-        words = reply_text.split(" ") if reply_text else []
-        for idx, word in enumerate(words):
-            chunk = word if idx == 0 else " " + word
-            yield _sse_event("token", {"token": chunk})
-            await asyncio.sleep(0.025)
-
-        nonlocal audio_b64, audio_fmt
-        if payload.include_audio and not audio_b64 and reply_text:
-            try:
-                tts = await sarvam.text_to_speech(reply_text, language_code=lang)
-                audio_b64 = tts.audio_base64
-                audio_fmt = tts.audio_format
-            except SarvamVoiceError as exc:
-                logger.warning("TTS synthesis skipped/failed on stream endpoint: %s", exc)
-
-        if audio_b64:
-            yield _sse_event(
-                "audio",
-                {"audio_base64": audio_b64, "audio_format": audio_fmt or "wav"},
-            )
-        yield _sse_event("done", {"reply_text": reply_text})
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

@@ -76,13 +76,18 @@ def _build_llm(llm_override: Any | None = None, bind_tools: bool = True):
         return llm_override.bind_tools(ALL_TOOLS) if bind_tools else llm_override
     settings = get_settings()
     api_key = (settings.groq_api_key or "").strip().strip('"').strip("'")
+    if not api_key or api_key.startswith("your_"):
+        raise ValueError("GROQ_API_KEY is not configured in environment.")
+    model_name = (settings.groq_model or "openai/gpt-oss-20b").strip().strip('"').strip("'")
     kwargs: dict[str, Any] = {
-        "model_name": settings.groq_model,
+        "model_name": model_name,
         "groq_api_key": api_key,
         "max_tokens": settings.llm_max_tokens,
         "temperature": settings.llm_temperature,
+        "timeout": 15.0,
+        "max_retries": 1,
     }
-    model_lower = settings.groq_model.lower()
+    model_lower = model_name.lower()
     if "gpt-oss" in model_lower or "qwen" in model_lower:
         kwargs["reasoning_effort"] = "low"
     llm = ChatGroq(**kwargs)
@@ -92,10 +97,15 @@ def _build_llm(llm_override: Any | None = None, bind_tools: bool = True):
 async def _invoke_llm_safe(
     messages: list[AnyMessage], llm_override: Any | None = None
 ) -> AIMessage:
-    """Invoke LLM with retry & unbound fallback on upstream tool-call validation errors."""
-    llm = _build_llm(llm_override, bind_tools=True)
+    """Invoke LLM with retry & graceful fallback on missing keys or upstream errors."""
     try:
+        llm = _build_llm(llm_override, bind_tools=True)
         return await llm.ainvoke(messages)
+    except ValueError as cfg_exc:
+        logger.error("LLM configuration error: %s", cfg_exc)
+        return AIMessage(
+            content="AI सेवा कॉन्फ़िगर नहीं है (GROQ_API_KEY missing)। कृपया सर्वर एनवायरनमेंट जांचें।"
+        )
     except Exception as exc:  # noqa: BLE001
         if llm_override is not None:
             raise
@@ -108,14 +118,15 @@ async def _invoke_llm_safe(
             )
         )
         try:
+            llm = _build_llm(llm_override, bind_tools=True)
             return await llm.ainvoke(messages + [correction])
         except Exception as retry_exc:  # noqa: BLE001
             logger.warning(
                 "LLM tool-bound retry failed (%s); falling back to plain completion.",
                 retry_exc,
             )
-            plain_llm = _build_llm(llm_override=None, bind_tools=False)
             try:
+                plain_llm = _build_llm(llm_override=None, bind_tools=False)
                 return await plain_llm.ainvoke(messages)
             except Exception as final_exc:  # noqa: BLE001
                 logger.error("Plain LLM fallback also failed: %s", final_exc)

@@ -555,23 +555,57 @@ async function sendTextQuery(rawQuery) {
   setBusy(true);
   appendLoadingBubble();
 
+  const reqBody = JSON.stringify({
+    farmer_id: state.currentFarmerId,
+    farm_id: state.currentFarmId,
+    zone_id: state.currentZoneId,
+    query,
+    language_code: getSelectedLanguageHint(),
+    include_audio: state.autoPlayAudio,
+  });
+
   try {
     const resp = await fetch('/api/v1/agent/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        farmer_id: state.currentFarmerId,
-        farm_id: state.currentFarmId,
-        zone_id: state.currentZoneId,
-        query,
-        language_code: getSelectedLanguageHint(),
-        include_audio: state.autoPlayAudio,
-      }),
+      body: reqBody,
     });
 
     if (!resp.ok || !resp.body) {
+      const errText = await resp.text().catch(() => '');
+      console.error('Stream endpoint failed, falling back to /api/v1/agent/text:', resp.status, errText);
+
+      const fallbackResp = await fetch('/api/v1/agent/text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: reqBody,
+      });
+      if (!fallbackResp.ok) {
+        const fbErr = await fallbackResp.text().catch(() => '');
+        console.error('Text endpoint failed:', fallbackResp.status, fbErr);
+        removeLoadingBubble();
+        appendMessage({
+          role: 'assistant',
+          text: `सर्वर से संपर्क नहीं हो सका (HTTP ${fallbackResp.status}).`,
+        });
+        return;
+      }
+
+      const data = await fallbackResp.json();
       removeLoadingBubble();
-      appendMessage({ role: 'assistant', text: 'सर्वर से संपर्क नहीं हो सका।' });
+      incrementTurns();
+      appendMessage({
+        role: 'assistant',
+        text: data.reply_text || '',
+        audioBase64: data.audio_base64,
+        audioFormat: data.audio_format || 'wav',
+        pendingConfirmation: Boolean(data.pending_confirmation),
+        pendingPumpDetails: data.pending_pump_details || null,
+      });
+      if (state.autoPlayAudio && data.audio_base64) {
+        playBase64Wav(data.audio_base64, data.audio_format || 'wav');
+      }
+      await refreshAfterTurn(data);
       return;
     }
 
@@ -627,6 +661,7 @@ async function sendTextQuery(rawQuery) {
     );
     await refreshAfterTurn(meta);
   } catch (err) {
+    console.error('sendTextQuery error:', err);
     removeLoadingBubble();
     appendMessage({ role: 'assistant', text: 'नेटवर्क त्रुटि: कृपया पुनः प्रयास करें।' });
   } finally {

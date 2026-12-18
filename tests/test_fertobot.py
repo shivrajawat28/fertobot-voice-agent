@@ -795,3 +795,45 @@ async def test_three_step_pesticide_spray_load_sensor_cutoff_and_sse(db_session:
     finally:
         pump_timer_manager.cancel_timer("farm-01", "Zone A")
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_missing_groq_api_key_does_not_500(db_session: AsyncSession):
+    from app.config import get_settings
+
+    async def override_get_db():
+        yield db_session
+
+    settings = get_settings()
+    orig_key = settings.groq_api_key
+    settings.groq_api_key = ""
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_text = await client.post(
+                "/api/v1/agent/text",
+                json={
+                    "farmer_id": "farmer-001",
+                    "farm_id": "farm-01",
+                    "zone_id": "Zone A",
+                    "query": "क्या आज पानी डालना चाहिए?",
+                },
+            )
+            assert r_text.status_code == 200
+            assert "GROQ_API_KEY" in r_text.json()["reply_text"]
+
+            r_stream = await client.post(
+                "/api/v1/agent/stream",
+                json={
+                    "farmer_id": "farmer-001",
+                    "farm_id": "farm-01",
+                    "zone_id": "Zone A",
+                    "query": "क्या आज पानी डालना चाहिए?",
+                },
+            )
+            assert r_stream.status_code == 200
+            assert "GROQ_API_KEY" in r_stream.text
+    finally:
+        settings.groq_api_key = orig_key
+        app.dependency_overrides.clear()
